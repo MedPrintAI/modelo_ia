@@ -6,12 +6,21 @@ para formato NIfTI, que é o padrão usado pela maioria dos modelos de IA médic
 """
 
 import os
+import sys
 from pathlib import Path
 from typing import Optional
 import SimpleITK as sitk
 import nibabel as nib
 import numpy as np
 from tqdm import tqdm
+
+
+def _ext(p: Path) -> str:
+    """Retorna o caminho com prefixo longo do Windows (\\\\?\\) se necessário."""
+    s = os.path.abspath(str(p))
+    if sys.platform == "win32" and not s.startswith("\\\\"):
+        return "\\\\?\\" + s
+    return s
 
 
 def convert_dicom_to_nifti(
@@ -44,8 +53,11 @@ def convert_dicom_to_nifti(
     # Lê a série DICOM usando SimpleITK
     reader = sitk.ImageSeriesReader()
     
+    # Usa prefixo longo do Windows para suportar caminhos > 260 caracteres
+    ext_path = _ext(dicom_path)
+
     # Obtém os IDs das séries DICOM no diretório
-    series_ids = reader.GetGDCMSeriesIDs(str(dicom_path))
+    series_ids = reader.GetGDCMSeriesIDs(ext_path)
     
     if not series_ids:
         raise ValueError(f"Nenhuma série DICOM encontrada em {dicom_directory}")
@@ -57,10 +69,10 @@ def convert_dicom_to_nifti(
     # Evita escolher scouts/localizadores que têm poucas imagens
     best_series_id = max(
         series_ids,
-        key=lambda sid: len(reader.GetGDCMSeriesFileNames(str(dicom_path), sid))
+        key=lambda sid: len(reader.GetGDCMSeriesFileNames(ext_path, sid))
     )
     series_id = best_series_id
-    dicom_names = reader.GetGDCMSeriesFileNames(str(dicom_path), series_id)
+    dicom_names = reader.GetGDCMSeriesFileNames(ext_path, series_id)
 
     if not dicom_names:
         raise ValueError(f"Nenhum arquivo DICOM válido encontrado na série {series_id}")
@@ -115,13 +127,14 @@ def validate_dicom_series(dicom_directory: str) -> dict:
         raise FileNotFoundError(f"Diretório não encontrado: {dicom_directory}")
     
     reader = sitk.ImageSeriesReader()
-    series_ids = reader.GetGDCMSeriesIDs(str(dicom_path))
+    ext_path = _ext(dicom_path)
+    series_ids = reader.GetGDCMSeriesIDs(ext_path)
     
     if not series_ids:
         return {"valid": False, "error": "Nenhuma série DICOM encontrada"}
     
     series_id = series_ids[0]
-    dicom_names = reader.GetGDCMSeriesFileNames(str(dicom_path), series_id)
+    dicom_names = reader.GetGDCMSeriesFileNames(ext_path, series_id)
     
     if not dicom_names:
         return {"valid": False, "error": "Nenhum arquivo DICOM válido"}

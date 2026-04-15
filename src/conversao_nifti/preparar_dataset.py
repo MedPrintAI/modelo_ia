@@ -26,6 +26,16 @@ import argparse
 import sys
 import os
 
+
+def to_extended_path(p) -> str:
+    """Converte um caminho para o formato longo do Windows (\\\\?\\),
+    contornando o limite de 260 caracteres.
+    Aceita Path ou str."""
+    s = os.path.abspath(str(p))
+    if sys.platform == "win32" and not s.startswith("\\\\"):
+        return "\\\\?\\" + s
+    return s
+
 SCRIPT_DIR = Path(__file__).parent.resolve()          # src/conversao_nifti/
 SRC_DIR    = SCRIPT_DIR.parent                        # src/
 PROJECT_ROOT = SRC_DIR.parent                         # modelo_ia/
@@ -55,23 +65,25 @@ def find_series_dir(stage_dir: Path) -> Path:
     best_dir: Path | None = None
     best_count: int = 0
 
-    def search_all(directory: Path) -> None:
+    def search_all(raw_path: str) -> None:
+        """Varre recursivamente usando strings de caminho (não Path)
+        para compatibilidade com o limite de 260 chars do Windows."""
         nonlocal best_dir, best_count
         try:
-            items = list(directory.iterdir())
+            entries = list(os.scandir(raw_path))
         except (PermissionError, OSError):
             return
 
-        dicom_files = [f for f in items if f.is_file() and '.dcm' in f.name.lower()]
+        dicom_files = [e for e in entries if e.is_file() and '.dcm' in e.name.lower()]
         if len(dicom_files) > best_count:
             best_count = len(dicom_files)
-            best_dir = directory
+            best_dir = Path(raw_path)  # guarda como Path só no resultado final
 
-        for subdir in items:
-            if subdir.is_dir():
-                search_all(subdir)
+        for entry in entries:
+            if entry.is_dir():
+                search_all(entry.path)  # entry.path já é string absoluta
 
-    search_all(stage_dir)
+    search_all(to_extended_path(stage_dir))
 
     if best_dir is None:
         raise RuntimeError(f"Nenhum arquivo DICOM encontrado em {stage_dir}")
