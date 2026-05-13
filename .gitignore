@@ -133,11 +133,17 @@ results/
 segmentations/
 checkpoints/
 models/
-
-# Data folders
+modelo_treinado/
 data/
+data2/
 dataset/
 datasets/
 
 # Misc
 *.old
+
+# Server
+out/
+logs/
+outputs/
+stl_outputs/

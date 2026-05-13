@@ -21,10 +21,12 @@ Uso:
     python converter_dataset.py --dataset-id 1 --split 0.8
 """
 
-import argparse
-import json
-import shutil
 from pathlib import Path
+import SimpleITK as sitk
+import numpy as np
+import argparse
+import shutil
+import json
 
 # ---------------------------------------------------------------------------
 # Constantes
@@ -33,6 +35,14 @@ SCRIPT_DIR   = Path(__file__).parent.resolve()   # src/treinamento/
 PROJECT_ROOT = SCRIPT_DIR.parent.parent           # modelo_ia/
 DATA_DIR     = PROJECT_ROOT / "data"
 NIFTI_DIR    = DATA_DIR / "dataset_nifti"
+
+
+def resample_to_ct(mask_img, ct_img):
+    resampler = sitk.ResampleImageFilter()
+    resampler.SetReferenceImage(ct_img)
+    resampler.SetInterpolator(sitk.sitkNearestNeighbor)
+    resampler.SetTransform(sitk.Transform())
+    return resampler.Execute(mask_img)
 
 
 def converter_dataset(dataset_id: int = 1, split_treino: float = 0.8,
@@ -100,18 +110,61 @@ def converter_dataset(dataset_id: int = 1, split_treino: float = 0.8,
         dst_ct   = imagens_tr / f"{prefixo}_0000.nii.gz"
         dst_mask = labels_tr  / f"{prefixo}.nii.gz"
 
-        shutil.copy2(ct_path, dst_ct)
-        
-        # Se for .nii (descomprimido), comprime ao copiar para .nii.gz
-        if mask_path.suffix == '.nii':
-            import gzip
-            with open(mask_path, 'rb') as f_in, gzip.open(dst_mask, 'wb') as f_out:
-                shutil.copyfileobj(f_in, f_out)
-        else:
-            shutil.copy2(mask_path, dst_mask)
+        try:
+            shutil.copy2(ct_path, dst_ct)
             
-        print(f"   ✅ Treino  {idx:03d}: {pac.name}")
-        copiados_tr += 1
+            # Se for .nii (descomprimido), comprime ao copiar para .nii.gz
+            if mask_path.suffix == '.nii':
+                import gzip
+                with open(mask_path, 'rb') as f_in, gzip.open(dst_mask, 'wb') as f_out:
+                    shutil.copyfileobj(f_in, f_out)
+            else:
+                ct_img = sitk.ReadImage(str(ct_path))
+                mask_img = sitk.ReadImage(str(mask_path))
+
+                # ===== GARANTIR ALINHAMENTO =====
+                if mask_img.GetSize() != ct_img.GetSize():
+                    print(f"   🔄 Resampling lesão: {pac.name}")
+                    mask_img = resample_to_ct(mask_img, ct_img)
+
+                mask_arr = sitk.GetArrayFromImage(mask_img) > 0
+
+                # ===== TENTAR CARREGAR CRÂNIO =====
+                skull_path = pac / "cranio.nii.gz"
+
+                if skull_path.exists():
+                    skull_img = sitk.ReadImage(str(skull_path))
+
+                    if skull_img.GetSize() != ct_img.GetSize():
+                        print(f"   🔄 Resampling crânio: {pac.name}")
+                        skull_img = resample_to_ct(skull_img, ct_img)
+
+                    skull_arr = sitk.GetArrayFromImage(skull_img) > 0
+
+                else:
+                    # fallback: threshold simples
+                    print(f"   ⚠️  Sem crânio: {pac.name} → usando threshold")
+                    ct_arr = sitk.GetArrayFromImage(ct_img)
+                    skull_arr = ct_arr > 150
+
+                # ===== CRIAR LABEL MULTICLASSE =====
+                label = np.zeros_like(mask_arr, dtype=np.uint8)
+
+                label[skull_arr] = 1
+                label[mask_arr] = 2  # fratura sobrescreve
+
+                # ===== CONVERTER PARA IMAGEM =====
+                label_img = sitk.GetImageFromArray(label)
+                label_img.CopyInformation(ct_img)
+
+                # ===== SALVAR =====
+                sitk.WriteImage(label_img, str(dst_mask))
+                
+            print(f"   ✅ Treino  {idx:03d}: {pac.name}")
+            copiados_tr += 1
+        except Exception as e:
+            print(f"   ❌ Erro ao processar {pac.name}: {e}")
+            continue
 
     # ── Pacientes SEM máscara + resto com máscara → imagesTs ─────────────
     ts_pacientes = [(p, p/"preop_ct.nii.gz") for p in sem_mascara] + \
@@ -157,7 +210,8 @@ def converter_dataset(dataset_id: int = 1, split_treino: float = 0.8,
         "channel_names": {"0": "CT"},
         "labels": {
             "background": 0,
-            "lesao":      1
+            "skull": 1,
+            "fracture": 2
         },
         "numTraining":  copiados_tr,
         "file_ending":  ".nii.gz"

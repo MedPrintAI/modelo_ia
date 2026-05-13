@@ -21,6 +21,7 @@ O dataset NIfTI resultante terá a seguinte estrutura:
 """
 
 from pathlib import Path
+import SimpleITK as sitk
 from tqdm import tqdm
 import argparse
 import sys
@@ -30,7 +31,7 @@ SCRIPT_DIR = Path(__file__).parent.resolve()          # src/conversao_nifti/
 SRC_DIR    = SCRIPT_DIR.parent                        # src/
 PROJECT_ROOT = SRC_DIR.parent                         # modelo_ia/
 
-sys.path.append(str(SCRIPT_DIR))   # permite: from ingestion import ...
+sys.path.append(str(SCRIPT_DIR))
 
 from ingestion import convert_dicom_to_nifti
 
@@ -55,14 +56,24 @@ def find_series_dir(stage_dir: Path) -> Path:
     best_dir: Path | None = None
     best_count: int = 0
 
-    def search_all(directory: Path) -> None:
+    def is_dicom(file_path: Path) -> bool:
+        try:
+            reader = sitk.ImageFileReader()
+            reader.SetFileName(str(file_path))
+            reader.ReadImageInformation()
+            return True
+        except:
+            return False
+
+    def search_all(directory: Path):
         nonlocal best_dir, best_count
         try:
             items = list(directory.iterdir())
         except (PermissionError, OSError):
             return
 
-        dicom_files = [f for f in items if f.is_file() and '.dcm' in f.name.lower()]
+        dicom_files = [f for f in items if f.is_file() and is_dicom(f)]
+
         if len(dicom_files) > best_count:
             best_count = len(dicom_files)
             best_dir = directory
@@ -73,8 +84,8 @@ def find_series_dir(stage_dir: Path) -> Path:
 
     search_all(stage_dir)
 
-    if best_dir is None:
-        raise RuntimeError(f"Nenhum arquivo DICOM encontrado em {stage_dir}")
+    if best_dir is None or best_count == 0:
+        raise RuntimeError(f"Nenhuma série DICOM válida encontrada em {stage_dir}")
 
     return best_dir
 

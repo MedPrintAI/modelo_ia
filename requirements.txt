@@ -9,9 +9,9 @@ pydicom>=2.3.0
 
 # Deep learning (for TotalSegmentator) - OPCIONAL
 # Instale apenas se tiver GPU NVIDIA ou quiser usar CPU (mais lento)
-# torch>=2.0.0
-# torchvision>=0.15.0
-# TotalSegmentator>=1.5.0
+torch>=2.0.0
+torchvision>=0.15.0
+TotalSegmentator>=1.5.0
 # NOTA: TotalSegmentator requer scikit-image, que precisa de compilador C/C++
 # Veja README.md para instruções de instalação do Visual Studio Build Tools
 
